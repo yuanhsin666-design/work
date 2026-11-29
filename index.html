@@ -1615,6 +1615,7 @@ function assignSupportShifts(schedule, historyCount) {
     const n = staffs.length;
     const totalDays = schedule[0].length;
 
+    // 1. 清空旧支援
     for (let s = 0; s < n; s++) {
         for (let d = 0; d < totalDays; d++) {
             if (schedule[s][d] === supportShift.name) {
@@ -1623,6 +1624,7 @@ function assignSupportShifts(schedule, historyCount) {
         }
     }
 
+    // 2. 找出需要支援的天
     const needSupportDays = [];
     for (let d = 0; d < totalDays; d++) {
         let restCount = 0;
@@ -1632,10 +1634,10 @@ function assignSupportShifts(schedule, historyCount) {
         if (n - restCount === 13) needSupportDays.push(d);
     }
 
+    // 3. 按规则初步分配
     const monthCount = {};
     const monthHadSupport = new Set();
     staffs.forEach(s => monthCount[s.name] = 0);
-
     const totalCount = name => (historyCount[name] || 0) + (monthCount[name] || 0);
 
     const sortedDays = [...needSupportDays].sort((a, b) => a - b);
@@ -1675,6 +1677,62 @@ function assignSupportShifts(schedule, historyCount) {
         monthCount[staffs[chosen].name]++;
         monthHadSupport.add(staffs[chosen].name);
     });
+
+    // ==========================================
+    // 4. 新增：强行纠偏（把拿得多的人，换给拿得少的人）
+    // ==========================================
+    for (let loop = 0; loop < 100; loop++) {
+        let donors = [];    // 拿得最多的人
+        let receivers = []; // 拿得最少的人
+        
+        let minCount = 999, maxCount = -1;
+        staffs.forEach(s => {
+            let c = monthCount[s.name];
+            if (c > maxCount) maxCount = c;
+            if (c < minCount) minCount = c;
+        });
+
+        // 极差 <= 1 说明已经完美平均了，退出循环
+        if (maxCount - minCount <= 1) break;
+
+        staffs.forEach((s, idx) => {
+            if (monthCount[s.name] === maxCount) donors.push(idx);
+            if (monthCount[s.name] === minCount) receivers.push(idx);
+        });
+
+        let fixedThisLoop = false;
+
+        // 尝试把 A 的支援跟 B 的其他岗位互换
+        for (let d = 0; d < totalDays; d++) {
+            if (fixedThisLoop) break;
+            for (let i = 0; i < donors.length; i++) {
+                if (fixedThisLoop) break;
+                let A = donors[i]; // 拿得多的人
+                if (schedule[A][d] !== supportShift.name) continue; // A当天必须拿的是支援
+                if (lockedMap[A] && lockedMap[A][d]) continue;      // 锁定不能换
+
+                for (let j = 0; j < receivers.length; j++) {
+                    let B = receivers[j]; // 拿得少的人
+                    if (schedule[B][d] === supportShift.name) continue; 
+                    if (lockedMap[B] && lockedMap[B][d]) continue; // 锁定不能换
+                    if ((currentMonthRests[B] || []).includes(d + 1)) continue; // B当天休假不能换
+
+                    // 满足互换条件：A把支援给B，B把原本的班给A
+                    let shiftB = schedule[B][d];
+                    schedule[A][d] = shiftB;
+                    schedule[B][d] = supportShift.name;
+
+                    // 更新计数
+                    monthCount[staffs[A].name]--;
+                    monthCount[staffs[B].name]++;
+
+                    fixedThisLoop = true;
+                    break;
+                }
+            }
+        }
+        if (!fixedThisLoop) break; // 如果所有日子都被锁定，实在换不动了，只能作罢
+    }
 
     return monthCount;
 }
