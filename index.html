@@ -1652,7 +1652,22 @@ function assignSupportShifts(schedule, historyCount) {
             available.push(s);
         }
 
-        if (available.length === 0) return;
+                if (available.length === 0) return;
+
+        // ===== 新增：支援防连排 =====
+        let noAdjacent = available.filter(s => {
+            if (dayIdx > 0 && schedule[s][dayIdx - 1] === supportShift.name) return false;
+            if (dayIdx < totalDays - 1 && schedule[s][dayIdx + 1] === supportShift.name) return false;
+            return true;
+        });
+        // 如果过滤完还有人，就用过滤后的名单；如果一个人都没了，只能用原名单
+        if (noAdjacent.length > 0) {
+            available = noAdjacent; 
+        }
+        // ===== 防连排结束 =====
+
+        const firstRound = available.filter(s => !monthHadSupport.has(staffs[s].name));
+        let chosen = -1;
 
         const firstRound = available.filter(s => !monthHadSupport.has(staffs[s].name));
         let chosen = -1;
