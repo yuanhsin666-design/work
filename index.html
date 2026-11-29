@@ -1586,7 +1586,100 @@ async function autoFixAdjacentShifts() {
     html += `</tbody>`;
     container.innerHTML = html;
   }
+// ========== 新增：支援岗跨月累计 ==========
+async function getAllSupportHistoryCounts() {
+    const currentKey = getMonthKey();
+    const allData = await getAllHistoryMonthsData();
+    const historyCount = {};
+    staffs.forEach(s => historyCount[s.name] = 0);
 
+    Object.keys(allData).forEach(mKey => {
+        if (mKey === currentKey) return;
+        const mSched = allData[mKey];
+        if (!mSched) return;
+        staffs.forEach((staff, sIdx) => {
+            const matchedIdx = staffs.findIndex(s => s.name === staff.name);
+            const rowIdx = (matchedIdx !== -1 && mSched[matchedIdx]) ? matchedIdx : sIdx;
+            if (mSched[rowIdx]) {
+                mSched[rowIdx].forEach(v => {
+                    if (v === supportShift.name) historyCount[staff.name]++;
+                });
+            }
+        });
+    });
+    return historyCount;
+}
+
+// ========== 新增：支援岗分配（两轮冷却 + 累计优先） ==========
+function assignSupportShifts(schedule, historyCount) {
+    const n = staffs.length;
+    const totalDays = schedule[0].length;
+
+    for (let s = 0; s < n; s++) {
+        for (let d = 0; d < totalDays; d++) {
+            if (schedule[s][d] === supportShift.name) {
+                if (!(lockedMap[s] && lockedMap[s][d])) schedule[s][d] = "";
+            }
+        }
+    }
+
+    const needSupportDays = [];
+    for (let d = 0; d < totalDays; d++) {
+        let restCount = 0;
+        for (let s = 0; s < n; s++) {
+            if ((currentMonthRests[s] || []).includes(d + 1)) restCount++;
+        }
+        if (n - restCount === 13) needSupportDays.push(d);
+    }
+
+    const monthCount = {};
+    const monthHadSupport = new Set();
+    staffs.forEach(s => monthCount[s.name] = 0);
+
+    const totalCount = name => (historyCount[name] || 0) + (monthCount[name] || 0);
+
+    const sortedDays = [...needSupportDays].sort((a, b) => a - b);
+
+    sortedDays.forEach(dayIdx => {
+        const available = [];
+        for (let s = 0; s < n; s++) {
+            if ((currentMonthRests[s] || []).includes(dayIdx + 1)) continue;
+            const v = schedule[s][dayIdx];
+            if (v && v !== "" && v !== supportShift.name) continue;
+            if (lockedMap[s] && lockedMap[s][dayIdx] && v !== supportShift.name) continue;
+            available.push(s);
+        }
+
+        if (available.length === 0) return;
+
+        const firstRound = available.filter(s => !monthHadSupport.has(staffs[s].name));
+        let chosen = -1;
+
+        if (firstRound.length > 0) {
+            firstRound.sort((a, b) => {
+                const diff = (historyCount[staffs[a].name] || 0) - (historyCount[staffs[b].name] || 0);
+                if (diff !== 0) return diff;
+                return staffs[a].name.localeCompare(staffs[b].name);
+            });
+            chosen = firstRound[0];
+        } else {
+            available.sort((a, b) => {
+                const diff = totalCount(staffs[a].name) - totalCount(staffs[b].name);
+                if (diff !== 0) return diff;
+                return staffs[a].name.localeCompare(staffs[b].name);
+            });
+            chosen = available[0];
+        }
+
+        schedule[chosen][dayIdx] = supportShift.name;
+        monthCount[staffs[chosen].name]++;
+        monthHadSupport.add(staffs[chosen].name);
+    });
+
+    return monthCount;
+}
+
+  
 async function getAllHistoryMonthsData() {
     let currentKey = getMonthKey();
     let [curYear, curMonth] = currentKey.split('-').map(Number);
@@ -2625,9 +2718,14 @@ allDividendRounds.forEach((r, idx) => {
           }
         }
       }
-      lastGeneratedSchedule = sanitizeSchedule(newSchedule);
-      renderAll();
-      saveDataToLocal();
+        // ===== 支援岗分配（新增） =====
+        const supportHistory = await getAllSupportHistoryCounts();
+        assignSupportShifts(newSchedule, supportHistory);
+        // ===== 支援分配结束 =====
+
+        lastGeneratedSchedule = sanitizeSchedule(newSchedule);
+        renderAll();
+        saveDataToLocal();
       const monthKey = getMonthKey();
       if (fairnessReport && !fairnessReport.ok) {
         warningBox.innerHTML = `<b>⚠️ [${monthKey}] 平摊体检（以下项目受锁定格 / 请假 / 岗位天数不足限制，无法自动拉平）：</b><br>`
