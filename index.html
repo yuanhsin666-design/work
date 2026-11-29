@@ -1643,7 +1643,7 @@ function assignSupportShifts(schedule, historyCount) {
     const sortedDays = [...needSupportDays].sort((a, b) => a - b);
 
     sortedDays.forEach(dayIdx => {
-        const available = [];
+        let available = [];
         for (let s = 0; s < n; s++) {
             if ((currentMonthRests[s] || []).includes(dayIdx + 1)) continue;
             const v = schedule[s][dayIdx];
