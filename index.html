@@ -1669,9 +1669,6 @@ function assignSupportShifts(schedule, historyCount) {
         const firstRound = available.filter(s => !monthHadSupport.has(staffs[s].name));
         let chosen = -1;
 
-        const firstRound = available.filter(s => !monthHadSupport.has(staffs[s].name));
-        let chosen = -1;
-
         if (firstRound.length > 0) {
             firstRound.sort((a, b) => {
                 const diff = (historyCount[staffs[a].name] || 0) - (historyCount[staffs[b].name] || 0);
